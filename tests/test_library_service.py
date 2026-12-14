@@ -309,3 +309,53 @@ class TestServiceConfigurationAndAbstraction:
         assert loan.copy.is_available is False
         service.return_copy(loan.loan_id)
         assert loan.copy.is_available is True
+
+
+class TestLibraryServiceSearchAndLookups:
+    """Unit tests for search_books, list_books, and get_loan."""
+
+    def test_search_books_ranks_exact_title_above_partial_title_and_author(self) -> None:
+        book_repo, _, _, service = make_service()
+        author_match = Book(title="Code Craft", author="Python Press", isbn="isbn-1")
+        partial_title = Book(title="Fluent Python", author="Luciano Ramalho", isbn="isbn-2")
+        title_and_author = Book(title="Python Basics", author="Python Collective", isbn="isbn-3")
+        exact_title = Book(title="Python", author="Guido Ross", isbn="isbn-4")
+        unrelated = Book(title="Clean Code", author="Robert C. Martin", isbn="isbn-5")
+
+        for book in [author_match, partial_title, title_and_author, exact_title, unrelated]:
+            book_repo.add(book)
+
+        results = service.search_books("  pYtHoN ")
+
+        assert results == [exact_title, title_and_author, partial_title, author_match]
+
+    def test_search_books_caps_results_at_top_10(self) -> None:
+        book_repo, _, _, service = make_service()
+        for idx in range(15):
+            book_repo.add(
+                Book(title=f"Python Vol {idx}", author="Author", isbn=f"978-{idx:010d}")
+            )
+
+        results = service.search_books("python")
+
+        assert len(results) == 10
+
+    def test_search_books_blank_query_returns_empty_and_invalid_limit_raises(self) -> None:
+        _, _, _, service = make_service()
+
+        assert service.search_books("   ") == []
+        with pytest.raises(ValueError):
+            service.search_books("python", limit=0)
+
+    def test_get_loan_and_list_books(self) -> None:
+        book_repo, copy_repo, _, service = make_service()
+        book = Book(title="Clean Code", author="Robert C. Martin", isbn="978-0132350884")
+        book_repo.add(book)
+        copy_repo.add(Copy(copy_id="c1", book=book))
+
+        assert service.list_books() == [book]
+        loan = service.checkout("978-0132350884", "Alice")
+        assert service.get_loan(loan.loan_id) == loan
+
+        with pytest.raises(LoanNotFoundError):
+            service.get_loan("missing-loan")

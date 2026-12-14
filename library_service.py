@@ -116,9 +116,7 @@ class LibraryService:
 
     def return_copy(self, loan_id: str) -> Loan:
         """Mark an active loan as returned and make its copy available again."""
-        loan = self._loan_repo.get(loan_id)
-        if loan is None:
-            raise LoanNotFoundError(f"Loan '{loan_id}' was not found.")
+        loan = self.get_loan(loan_id)
 
         if loan.returned:
             raise LoanAlreadyReturnedError(f"Loan '{loan_id}' has already been returned.")
@@ -127,6 +125,51 @@ class LibraryService:
         loan.copy.is_available = True
         self._copy_repo.update(loan.copy)
         return self._loan_repo.update(loan)
+
+    def get_loan(self, loan_id: str) -> Loan:
+        """Retrieve a loan by ID, raising LoanNotFoundError if missing."""
+        loan = self._loan_repo.get(loan_id)
+        if loan is None:
+            raise LoanNotFoundError(f"Loan '{loan_id}' was not found.")
+        return loan
+
+    def list_books(self) -> list[Book]:
+        """Return all books currently registered in the catalog."""
+        return self._book_repo.list()
+
+    @staticmethod
+    def _score_book(book: Book, needle: str) -> int:
+        """Compute relevance score for a normalized lowercase search query."""
+        score = 0
+        title_lower = book.title.casefold()
+        author_lower = book.author.casefold()
+
+        if title_lower == needle:
+            score += 10
+        elif needle in title_lower:
+            score += 5
+
+        if needle in author_lower:
+            score += 3
+
+        return score
+
+    def search_books(self, query: str, limit: int = 10) -> list[Book]:
+        """Search books by title/author relevance and return up to `limit` results."""
+        if limit <= 0:
+            raise ValueError("limit must be a positive integer.")
+
+        needle = query.strip().casefold()
+        if not needle:
+            return []
+
+        scored = [
+            (score, book)
+            for book in self._book_repo.list()
+            if (score := self._score_book(book, needle)) > 0
+        ]
+        ranked = sorted(scored, key=lambda entry: entry[0], reverse=True)
+        return [book for _, book in ranked[:limit]]
 
     def list_overdue(self, today: date | None = None) -> list[Loan]:
         """Return all unreturned loans whose due date is strictly before today."""
